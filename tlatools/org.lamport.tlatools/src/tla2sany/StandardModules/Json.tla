@@ -79,6 +79,16 @@ JsonSerialize(absoluteFilename, value) ==
   (*************************************************************************)
   TRUE
 
+ItfSerialize(absoluteFilename, value) ==
+  (*************************************************************************)
+  (* Serializes a tuple of values to the given file as ITF format JSON.    *)
+  (* ITF (Informal Trace Format) encodes integers as {"#bigint": "value"}, *)
+  (* sets as {"#set": [...]}, tuples as {"#tup": [...]}, and maps as       *)
+  (* {"#map": [[k,v],...]}. See https://apalache-mc.org/docs/adr/015adr    *)
+  (* -trace.html for the full specification.                               *)
+  (*************************************************************************)
+  TRUE
+
 JsonDeserialize(absoluteFilename) ==
   (*************************************************************************)
   (* Deserializes JSON values from the given file. JSON objects will be    *)

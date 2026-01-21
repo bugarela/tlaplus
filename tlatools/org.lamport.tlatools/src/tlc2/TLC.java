@@ -691,6 +691,16 @@ public class TLC {
 						final List<PostCondition> pcs = (List<PostCondition>) params.computeIfAbsent(
 								ParameterizedSpecObj.POST_CONDITIONS, k -> new ArrayList<PostCondition>());
 						pcs.add(new PostCondition("_DotTrace", "_DotTrace", "_DotTraceFile", args[index++]));
+					} else if ("itf".equalsIgnoreCase(fmt)) {
+						@SuppressWarnings("unchecked")
+						final List<PostCondition> pcs = (List<PostCondition>) params.computeIfAbsent(
+								ParameterizedSpecObj.POST_CONDITIONS, k -> new ArrayList<PostCondition>());
+						final Map<String, String> itfConsts = new HashMap<>();
+						itfConsts.put("_ItfTraceFile", args[index++]);
+						// Use system property ITF_SOURCE if set (for Quint specs), otherwise use mainFile
+						String sourceFile = System.getProperty("ITF_SOURCE", mainFile != null ? mainFile : "unknown.tla");
+						itfConsts.put("_ItfTraceSource", sourceFile);
+						pcs.add(new PostCondition("_ItfTrace", "_ItfTrace", itfConsts));
 					} else if ("Tomorrow's most favorite format".equalsIgnoreCase(fmt)) {
 						//Add your new dumpTrace formats here!
 					} else {

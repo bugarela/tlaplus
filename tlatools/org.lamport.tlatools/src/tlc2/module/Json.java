@@ -37,6 +37,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -252,6 +253,436 @@ public class Json {
     	writer.write(getNode(v).toString());
     }
     return BoolValue.ValTrue;
+  }
+
+  /**
+   * Serializes a TLA+ TupleValue or RecordValue to ITF format JSON.
+   * ITF (Informal Trace Format) is specified at https://apalache-mc.org/docs/adr/015adr-trace.html
+   *
+   * @param path  the file to which to write the values
+   * @param value the values to write
+   * @return a boolean value indicating whether the serialization was successful
+   */
+  @TLAPlusOperator(identifier = "ItfSerialize", module = "Json", warn = false)
+  public synchronized static BoolValue itfSerialize(final StringValue path, final Value v) throws IOException {
+	Value value = v.toTuple();
+	if (value == null) {
+		value = v.toRcd();
+	}
+	if (value == null) {
+		throw new EvalException(EC.TLC_MODULE_ARGUMENT_ERROR,
+				new String[] { "second", "ItfSerialize", "sequence or record", Values.ppr(v.toString()) });
+	}
+
+    final File file = new File(path.val.toString());
+    if (file.getParentFile() != null) {file.getParentFile().mkdirs();} // Cannot create parent dir for relative path.
+    try (BufferedWriter writer = new BufferedWriter(new FileWriter(new File(path.val.toString())))) {
+    	// Check if this looks like an ITF trace structure
+    	JsonElement result = isItfTrace(v) ? getItfTraceNode(v) : getItfNode(v);
+    	writer.write(result.toString());
+    }
+    return BoolValue.ValTrue;
+  }
+
+  /**
+   * Checks if a value looks like an ITF trace structure (has vars and states fields)
+   */
+  private static boolean isItfTrace(IValue value) {
+    boolean hasVars = false;
+    boolean hasStates = false;
+
+    if (value instanceof RecordValue) {
+      RecordValue record = (RecordValue) value;
+      for (UniqueString name : record.names) {
+        if ("vars".equals(name.toString())) {
+          hasVars = true;
+        } else if ("states".equals(name.toString())) {
+          hasStates = true;
+        }
+      }
+    } else if (value instanceof FcnRcdValue) {
+      FcnRcdValue fcn = (FcnRcdValue) value;
+      fcn.normalize();
+      for (IValue key : fcn.domain) {
+        String keyStr;
+        if (key instanceof StringValue) {
+          keyStr = ((StringValue) key).val.toString();
+        } else {
+          keyStr = key.toString();
+        }
+        if ("vars".equals(keyStr)) {
+          hasVars = true;
+        } else if ("states".equals(keyStr)) {
+          hasStates = true;
+        }
+      }
+    } else {
+      return false;
+    }
+
+    return hasVars && hasStates;
+  }
+
+  /**
+   * Converts an ITF trace structure to JSON with selective encoding:
+   * - Root object, vars array, and state object structure: plain JSON
+   * - State variable values: ITF encoding
+   * - Metadata fields: plain JSON (no #bigint for index)
+   */
+  private static JsonElement getItfTraceNode(IValue value) throws IOException {
+    // Collect all fields first
+    Map<String, IValue> fields = new HashMap<>();
+
+    if (value instanceof RecordValue) {
+      RecordValue trace = (RecordValue) value;
+      for (int i = 0; i < trace.names.length; i++) {
+        String fieldName = trace.names[i].toString();
+        fields.put(fieldName, trace.values[i]);
+      }
+    } else if (value instanceof FcnRcdValue) {
+      FcnRcdValue trace = (FcnRcdValue) value;
+      trace.normalize();
+      for (int i = 0; i < trace.domain.length; i++) {
+        String fieldName;
+        if (trace.domain[i] instanceof StringValue) {
+          fieldName = ((StringValue) trace.domain[i]).val.toString();
+        } else {
+          fieldName = trace.domain[i].toString();
+        }
+        fields.put(fieldName, trace.values[i]);
+      }
+    }
+
+    // Add fields in specific order: #meta, vars, states, loop
+    JsonObject result = new JsonObject();
+    if (fields.containsKey("#meta")) {
+      addItfTraceField(result, "#meta", fields.get("#meta"));
+    }
+    if (fields.containsKey("vars")) {
+      addItfTraceField(result, "vars", fields.get("vars"));
+    }
+    if (fields.containsKey("states")) {
+      addItfTraceField(result, "states", fields.get("states"));
+    }
+    if (fields.containsKey("loop")) {
+      addItfTraceField(result, "loop", fields.get("loop"));
+    }
+
+    return result;
+  }
+
+  /**
+   * Helper to add a field to the ITF trace JSON object
+   */
+  private static void addItfTraceField(JsonObject result, String fieldName, IValue fieldValue) throws IOException {
+    if ("vars".equals(fieldName)) {
+      // vars should be a plain JSON array of strings
+      result.add("vars", getPlainArrayNode(fieldValue));
+    } else if ("states".equals(fieldName)) {
+      // states should be an array of plain objects with ITF-encoded values
+      result.add("states", getItfStatesArray(fieldValue));
+    } else if ("loop".equals(fieldName)) {
+      // loop should be a plain integer
+      if (fieldValue instanceof IntValue) {
+        result.addProperty("loop", ((IntValue) fieldValue).val);
+      }
+    } else if ("#meta".equals(fieldName)) {
+      // Top-level metadata should be a plain JSON object (may be a function)
+      result.add("#meta", getMetadataNode(fieldValue));
+    }
+  }
+
+  /**
+   * Converts a value to a plain JSON array (no ITF encoding)
+   */
+  private static JsonArray getPlainArrayNode(IValue value) throws IOException {
+    JsonArray array = new JsonArray();
+    if (value instanceof TupleValue) {
+      TupleValue tuple = (TupleValue) value;
+      for (IValue elem : tuple.elems) {
+        if (elem instanceof StringValue) {
+          array.add(((StringValue) elem).val.toString());
+        } else {
+          array.add(elem.toString());
+        }
+      }
+    } else if (value instanceof FcnRcdValue) {
+      FcnRcdValue fcn = (FcnRcdValue) value;
+      if (isValidSequence(fcn)) {
+        fcn.normalize();
+        for (IValue elem : fcn.values) {
+          if (elem instanceof StringValue) {
+            array.add(((StringValue) elem).val.toString());
+          } else {
+            array.add(elem.toString());
+          }
+        }
+      }
+    }
+    return array;
+  }
+
+  /**
+   * Converts the states array to ITF format:
+   * - Each state is a plain JSON object
+   * - Variable values use ITF encoding
+   * - Metadata uses plain JSON
+   */
+  private static JsonArray getItfStatesArray(IValue value) throws IOException {
+    JsonArray statesArray = new JsonArray();
+
+    if (value instanceof TupleValue) {
+      TupleValue statesTuple = (TupleValue) value;
+      for (IValue stateValue : statesTuple.elems) {
+        if (stateValue instanceof RecordValue) {
+          statesArray.add(getItfStateObjectFromRecord((RecordValue) stateValue));
+        } else if (stateValue instanceof FcnRcdValue) {
+          statesArray.add(getItfStateObjectFromFcn((FcnRcdValue) stateValue));
+        }
+      }
+    } else if (value instanceof FcnRcdValue) {
+      // Handle case where states is a function (sequence)
+      FcnRcdValue statesFcn = (FcnRcdValue) value;
+      if (isValidSequence(statesFcn)) {
+        statesFcn.normalize();
+        for (int i = 0; i < statesFcn.values.length; i++) {
+          IValue stateValue = statesFcn.values[i];
+          if (stateValue instanceof RecordValue) {
+            statesArray.add(getItfStateObjectFromRecord((RecordValue) stateValue));
+          } else if (stateValue instanceof FcnRcdValue) {
+            statesArray.add(getItfStateObjectFromFcn((FcnRcdValue) stateValue));
+          }
+        }
+      }
+    }
+
+    return statesArray;
+  }
+
+  /**
+   * Converts a single state (RecordValue) to a plain JSON object with ITF-encoded values
+   */
+  private static JsonObject getItfStateObjectFromRecord(RecordValue state) throws IOException {
+    JsonObject stateObj = new JsonObject();
+
+    for (int i = 0; i < state.names.length; i++) {
+      String fieldName = state.names[i].toString();
+      IValue fieldValue = state.values[i];
+
+      if ("#meta".equals(fieldName)) {
+        // Metadata should use plain JSON (plain integers for index)
+        stateObj.add("#meta", getMetadataNode(fieldValue));
+      } else {
+        // Regular state variables use ITF encoding
+        stateObj.add(fieldName, getItfNode(fieldValue));
+      }
+    }
+
+    return stateObj;
+  }
+
+  /**
+   * Converts a single state (FcnRcdValue) to a plain JSON object with ITF-encoded values
+   */
+  private static JsonObject getItfStateObjectFromFcn(FcnRcdValue state) throws IOException {
+    JsonObject stateObj = new JsonObject();
+
+    Value[] domain = state.getDomainAsValues();
+    for (int i = 0; i < domain.length; i++) {
+      // Extract field name properly (handle StringValue)
+      String fieldName;
+      if (domain[i] instanceof StringValue) {
+        fieldName = ((StringValue) domain[i]).val.toString();
+      } else {
+        fieldName = domain[i].toString();
+      }
+      IValue fieldValue = state.values[i];
+
+      if ("#meta".equals(fieldName)) {
+        // Metadata should use plain JSON (plain integers for index)
+        stateObj.add("#meta", getMetadataNode(fieldValue));
+      } else {
+        // Regular state variables use ITF encoding
+        stateObj.add(fieldName, getItfNode(fieldValue));
+      }
+    }
+
+    return stateObj;
+  }
+
+  /**
+   * Converts metadata to plain JSON (no ITF encoding, use plain integers)
+   */
+  private static JsonObject getMetadataNode(IValue value) throws IOException {
+    JsonObject metadata = new JsonObject();
+
+    // First pass: collect all fields and find timestamp
+    Map<String, IValue> fields = new HashMap<>();
+
+    if (value instanceof RecordValue) {
+      RecordValue record = (RecordValue) value;
+      for (int i = 0; i < record.names.length; i++) {
+        String name = record.names[i].toString();
+        fields.put(name, record.values[i]);
+      }
+    } else if (value instanceof FcnRcdValue) {
+      FcnRcdValue fcn = (FcnRcdValue) value;
+      Value[] domain = fcn.getDomainAsValues();
+      for (int i = 0; i < domain.length; i++) {
+        String name;
+        if (domain[i] instanceof StringValue) {
+          name = ((StringValue) domain[i]).val.toString();
+        } else {
+          name = domain[i].toString();
+        }
+        fields.put(name, fcn.values[i]);
+      }
+    }
+
+    // Second pass: add fields with special handling for description
+    long timestamp = System.currentTimeMillis();
+    if (fields.containsKey("timestamp") && fields.get("timestamp") instanceof IntValue) {
+      timestamp = ((IntValue) fields.get("timestamp")).val;
+    }
+
+    for (Map.Entry<String, IValue> entry : fields.entrySet()) {
+      String name = entry.getKey();
+      IValue val = entry.getValue();
+
+      if ("description".equals(name)) {
+        // Format timestamp as human-readable date
+        java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT'Z (z)", java.util.Locale.ENGLISH);
+        String formattedDate = sdf.format(new java.util.Date(timestamp));
+        metadata.addProperty(name, "Created by TLC on " + formattedDate);
+      } else {
+        addPlainValue(metadata, name, val);
+      }
+    }
+
+    return metadata;
+  }
+
+  /**
+   * Adds a value to a JSON object using plain JSON (no ITF encoding)
+   */
+  private static void addPlainValue(JsonObject obj, String name, IValue val) {
+    if (val instanceof IntValue) {
+      // Use plain integer, not #bigint
+      obj.addProperty(name, ((IntValue) val).val);
+    } else if (val instanceof StringValue) {
+      obj.addProperty(name, ((StringValue) val).val.toString());
+    } else if (val instanceof BoolValue) {
+      obj.addProperty(name, ((BoolValue) val).val);
+    }
+  }
+
+  /**
+   * Recursively converts the given value to a {@code JsonElement} using ITF encoding rules.
+   * Key differences from standard JSON encoding:
+   * - Integers are encoded as {"#bigint": "value"}
+   * - Sets are encoded as {"#set": [...]}
+   * - Tuples are encoded as {"#tup": [...]}
+   * - Non-sequence functions are encoded as {"#map": [[k,v], ...]}
+   *
+   * @param value the value to convert
+   * @return the converted {@code JsonElement} in ITF format
+   */
+  private static JsonElement getItfNode(IValue value) throws IOException {
+    if (value instanceof RecordValue) {
+      return getItfObjectNode((RecordValue) value);
+    } else if (value instanceof TupleValue) {
+      return getItfTupleNode((TupleValue) value);
+    } else if (value instanceof StringValue) {
+      return new JsonPrimitive(((StringValue) value).val.toString());
+    } else if (value instanceof ModelValue) {
+      return new JsonPrimitive(((ModelValue) value).val.toString());
+    } else if (value instanceof IntValue) {
+      // ITF requires integers to be encoded as {"#bigint": "value"}
+      JsonObject bigintObject = new JsonObject();
+      bigintObject.addProperty("#bigint", String.valueOf(((IntValue) value).val));
+      return bigintObject;
+    } else if (value instanceof BoolValue) {
+      return new JsonPrimitive(((BoolValue) value).val);
+    } else if (value instanceof FcnRcdValue) {
+      return getItfFunctionNode((FcnRcdValue) value);
+    } else if (value instanceof FcnLambdaValue) {
+      return getItfFunctionNode((FcnRcdValue) ((FcnLambdaValue) value).toFcnRcd());
+    } else if (value instanceof SetEnumValue) {
+      return getItfSetNode((SetEnumValue) value);
+    } else if (value instanceof EnumerableValue) {
+      return getItfSetNode((SetEnumValue) ((EnumerableValue) value).toSetEnum());
+    } else {
+      throw new IOException("Cannot convert value: unsupported value type " + value.getClass().getName());
+    }
+  }
+
+  /**
+   * Converts a TupleValue to ITF tuple format: {"#tup": [...]}
+   */
+  private static JsonElement getItfTupleNode(TupleValue value) throws IOException {
+    JsonArray elementsArray = new JsonArray(value.elems.length);
+    for (int i = 0; i < value.elems.length; i++) {
+      elementsArray.add(getItfNode(value.elems[i]));
+    }
+    JsonObject tupleObject = new JsonObject();
+    tupleObject.add("#tup", elementsArray);
+    return tupleObject;
+  }
+
+  /**
+   * Converts a SetEnumValue to ITF set format: {"#set": [...]}
+   */
+  private static JsonElement getItfSetNode(SetEnumValue value) throws IOException {
+    value.normalize();
+    Value[] values = value.elems.toArray();
+    JsonArray elementsArray = new JsonArray(values.length);
+    for (int i = 0; i < values.length; i++) {
+      elementsArray.add(getItfNode(values[i]));
+    }
+    JsonObject setObject = new JsonObject();
+    setObject.add("#set", elementsArray);
+    return setObject;
+  }
+
+  /**
+   * Converts a RecordValue to ITF object format (plain JSON object with ITF-encoded values)
+   */
+  private static JsonElement getItfObjectNode(RecordValue value) throws IOException {
+    JsonObject jsonObject = new JsonObject();
+    for (int i = 0; i < value.names.length; i++) {
+      jsonObject.add(value.names[i].toString(), getItfNode(value.values[i]));
+    }
+    return jsonObject;
+  }
+
+  /**
+   * Converts a FcnRcdValue to either:
+   * - An ITF array [...] if it's a valid sequence (domain is 1..n)
+   * - An ITF map {"#map": [[k,v], ...]} otherwise
+   */
+  private static JsonElement getItfFunctionNode(FcnRcdValue value) throws IOException {
+    if (isValidSequence(value)) {
+      // Sequences are represented as plain JSON arrays in ITF
+      value.normalize();
+      JsonArray jsonArray = new JsonArray(value.values.length);
+      for (int i = 0; i < value.values.length; i++) {
+        jsonArray.add(getItfNode(value.values[i]));
+      }
+      return jsonArray;
+    } else {
+      // Non-sequence functions are represented as ITF maps: {"#map": [[k,v], ...]}
+      final Value[] domain = value.getDomainAsValues();
+      JsonArray pairsArray = new JsonArray(domain.length);
+      for (int i = 0; i < domain.length; i++) {
+        JsonArray pair = new JsonArray(2);
+        pair.add(getItfNode(domain[i]));
+        pair.add(getItfNode(value.values[i]));
+        pairsArray.add(pair);
+      }
+      JsonObject mapObject = new JsonObject();
+      mapObject.add("#map", pairsArray);
+      return mapObject;
+    }
   }
 
   /**
