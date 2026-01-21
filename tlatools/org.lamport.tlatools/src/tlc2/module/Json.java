@@ -661,28 +661,19 @@ public class Json {
    * - An ITF map {"#map": [[k,v], ...]} otherwise
    */
   private static JsonElement getItfFunctionNode(FcnRcdValue value) throws IOException {
-    if (isValidSequence(value)) {
-      // Sequences are represented as plain JSON arrays in ITF
-      value.normalize();
-      JsonArray jsonArray = new JsonArray(value.values.length);
-      for (int i = 0; i < value.values.length; i++) {
-        jsonArray.add(getItfNode(value.values[i]));
-      }
-      return jsonArray;
-    } else {
-      // Non-sequence functions are represented as ITF maps: {"#map": [[k,v], ...]}
-      final Value[] domain = value.getDomainAsValues();
-      JsonArray pairsArray = new JsonArray(domain.length);
-      for (int i = 0; i < domain.length; i++) {
-        JsonArray pair = new JsonArray(2);
-        pair.add(getItfNode(domain[i]));
-        pair.add(getItfNode(value.values[i]));
-        pairsArray.add(pair);
-      }
-      JsonObject mapObject = new JsonObject();
-      mapObject.add("#map", pairsArray);
-      return mapObject;
+    // In ITF format, all functions are represented as maps: {"#map": [[k,v], ...]}
+    // Even functions with domain 1..n should be maps (not plain arrays)
+    final Value[] domain = value.getDomainAsValues();
+    JsonArray pairsArray = new JsonArray(domain.length);
+    for (int i = 0; i < domain.length; i++) {
+      JsonArray pair = new JsonArray(2);
+      pair.add(getItfNode(domain[i]));
+      pair.add(getItfNode(value.values[i]));
+      pairsArray.add(pair);
     }
+    JsonObject mapObject = new JsonObject();
+    mapObject.add("#map", pairsArray);
+    return mapObject;
   }
 
   /**
