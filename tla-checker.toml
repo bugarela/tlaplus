@@ -6,3 +6,19 @@ compatibility = "tlc"
 capabilities = ["invariant", "temporal", "fairness", "action", "deadlock", "constraint", "symmetry", "view", "alias", "postcondition", "workers"]
 requirements = ["Java 11 or later"]
 
+[install.linux-x86_64]
+url = "https://github.com/bugarela/tlaplus/releases/download/checker-v1.8.0-checker.1/tlc.tar.gz"
+sha256 = "516081737153f1e7fce9d9a8071a443e3af16d92a73c3418c844097df3243c61"
+
+[install.linux-arm64]
+url = "https://github.com/bugarela/tlaplus/releases/download/checker-v1.8.0-checker.1/tlc.tar.gz"
+sha256 = "516081737153f1e7fce9d9a8071a443e3af16d92a73c3418c844097df3243c61"
+
+[install.macos-x86_64]
+url = "https://github.com/bugarela/tlaplus/releases/download/checker-v1.8.0-checker.1/tlc.tar.gz"
+sha256 = "516081737153f1e7fce9d9a8071a443e3af16d92a73c3418c844097df3243c61"
+
+[install.macos-arm64]
+url = "https://github.com/bugarela/tlaplus/releases/download/checker-v1.8.0-checker.1/tlc.tar.gz"
+sha256 = "516081737153f1e7fce9d9a8071a443e3af16d92a73c3418c844097df3243c61"
+
