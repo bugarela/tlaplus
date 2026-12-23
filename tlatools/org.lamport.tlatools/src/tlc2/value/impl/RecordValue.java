@@ -900,6 +900,10 @@ public class RecordValue extends Value implements FunctionValue {
 				this.state = state;
 			}
 
+			public RecordValue getAlias() {
+				return rcd;
+			}
+
 			@Override
 			public String toString() {
 				return toString((TLCState) null);
