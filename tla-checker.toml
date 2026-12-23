@@ -5,3 +5,4 @@ command = ["./tlc-check"]
 compatibility = "tlc"
 capabilities = ["invariant", "temporal", "fairness", "action", "deadlock", "constraint", "symmetry", "view", "alias", "postcondition", "workers"]
 requirements = ["Java 11 or later"]
+
